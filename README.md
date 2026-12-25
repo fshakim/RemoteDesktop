@@ -1,5 +1,7 @@
 # Remote Desktop
 
+[English](README.en.md) | **Bahasa Indonesia**
+
 Kendalikan komputer Linux (X11) atau Windows dari browser HP atau laptop lain.
 Perangkat pengendali tidak perlu memasang aplikasi apa pun.
 
@@ -12,16 +14,46 @@ Perangkat pengendali tidak perlu memasang aplikasi apa pun.
 
 ## Menjalankan
 
-Jalankan di komputer yang **akan dikendalikan**.
+Server dijalankan di komputer yang **akan dikendalikan**. Ambil dulu kodenya:
 
-**Linux**
+```bash
+git clone https://github.com/fshakim/RemoteDesktop.git
+cd RemoteDesktop
+```
+
+Tanpa git, buka halaman GitHub-nya, pilih **Code → Download ZIP**, lalu ekstrak.
+
+### Linux
 
 ```bash
 ./start.sh
 ```
 
-**Windows:** pasang [Python 3](https://www.python.org/downloads/), lalu klik dua kali `start.bat`.
-Jika Windows Firewall bertanya, izinkan untuk jaringan **Private** saja.
+Jika muncul "Permission denied", jalankan `bash start.sh`.
+
+### Windows
+
+1. Pasang Python 3.9 atau lebih baru dari [python.org](https://www.python.org/downloads/).
+   Biarkan **py launcher** tetap tercentang, karena `start.bat` memakainya.
+2. Buka folder proyek, lalu klik dua kali `start.bat`.
+3. Jika muncul "Windows protected your PC", pilih **More info → Run anyway**.
+4. Saat Windows Firewall bertanya, izinkan untuk **Private networks** saja.
+5. Pastikan WiFi Anda berstatus **Private**: **Settings → Network & internet → Wi-Fi →**
+   (nama WiFi) **→ Network profile type**.
+
+Biarkan jendela hitamnya tetap terbuka. Menutup jendela itu menghentikan server.
+
+Kalau tombol izin firewall terlewat, buka **Windows Security → Firewall & network protection →
+Allow an app through firewall**, lalu centang **Private** untuk Python.
+
+Opsi dan password tetap juga bisa dipakai lewat PowerShell:
+
+```powershell
+$env:RD_PASSWORD = 'password-sendiri'
+.\start.bat --port 9000
+```
+
+### Setelah server jalan
 
 Saat pertama kali, dependensi diunduh otomatis (perlu internet). Setelah itu terminal menampilkan:
 
@@ -31,20 +63,52 @@ Buka di browser perangkat lain:
 Password: xxxxxxxxxx
 ```
 
+Kalau alamat yang tampil tidak bisa dibuka, cek alamat IP WiFi komputer (`ipconfig` di Windows,
+`ip -4 addr` di Linux); komputer dengan adapter virtual punya lebih dari satu alamat.
+
 Tekan `Ctrl+C` di terminal untuk berhenti.
 
-## Menyambungkan
+## Membuka dari HP
 
-1. Sambungkan kedua perangkat ke WiFi yang sama.
-2. Buka alamat dari terminal di browser perangkat pengendali. Ketik lengkap dengan `https://`.
-3. Browser akan memperingatkan bahwa koneksi "tidak aman" karena sertifikatnya dibuat sendiri.
-   Pilih **Lanjutan → Tetap buka**.
-4. Masukkan password, lalu **Hubungkan**.
+Sambungkan HP ke WiFi yang sama dengan komputer.
+
+### Android (Chrome)
+
+1. Ketik alamat dari terminal, lengkap dengan `https://`.
+2. Muncul "Koneksi Anda tidak pribadi": ketuk **Lanjutan → Lanjutkan ke …**.
+3. Masukkan password, lalu ketuk **Hubungkan**.
+
+Agar mudah dibuka lagi: **⋮ → Tambahkan ke layar utama**.
+
+### iPhone (Safari)
+
+1. Ketik alamat dari terminal, lengkap dengan `https://`.
+2. Muncul peringatan: ketuk **Tampilkan Detail → kunjungi situs web ini**.
+3. Masukkan password, lalu ketuk **Hubungkan**.
+
+iPhone belum diuji. Safari kadang menolak sambungan ke sertifikat buatan sendiri walaupun
+halamannya terbuka. Jika itu terjadi, pakai Tailscale (lihat di bawah) dan jalankan server dengan
+`--no-tls --host IP-tailscale-komputer`, lalu buka `http://IP-tailscale-komputer:8443`. Lalu lintasnya
+tetap dienkripsi oleh Tailscale. Tombol **Layar penuh** tidak berfungsi di iPhone.
+
+### Tips di HP
+
+- Putar HP ke posisi mendatar supaya layar komputer tampil lebih besar.
+- Geser jari untuk menggerakkan kursor, ketuk untuk klik (selengkapnya di [Kontrol](#kontrol)).
+- Untuk mengetik, buka **☰ → Keyboard**.
+
+## Membuka dari laptop atau PC
+
+Di Windows, Linux, atau Mac, buka alamat yang sama di Chrome, Edge, atau Firefox, lewati peringatan
+sertifikat (**Lanjutan → Tetap buka**), lalu masukkan password. Mouse dan keyboard langsung bisa
+dipakai.
+
+## Memeriksa sertifikat
 
 Untuk memastikan yang tersambung memang komputer Anda, cocokkan sidik jari SHA-256 sertifikat
 di browser dengan yang tampil di terminal.
 
-### Dari luar rumah
+## Dari luar rumah
 
 Pasang [Tailscale](https://tailscale.com) di kedua perangkat, lalu buka
 `https://IP-tailscale-komputer:8443`. Jangan membuka port ke internet lewat port forwarding.
