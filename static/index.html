@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">
+<title>Remote Desktop</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #111418; color: #e8eaed; font: 15px system-ui, sans-serif; overflow: hidden; }
+  [hidden] { display: none !important; }
+  button, select, input { font: inherit; color: inherit; background: #252a31; border: 1px solid #3a414b; border-radius: 6px; padding: 7px 12px; }
+  button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.on { background: #2563eb; border-color: #2563eb; }
+  #login { height: 100%; display: grid; place-content: center; gap: 10px; text-align: center; }
+  #message { min-height: 1.4em; color: #f87171; }
+  #app { height: 100dvh; display: flex; flex-direction: column; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #view { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; touch-action: none; }
+  #screen { max-width: 100%; max-height: 100%; touch-action: none; outline: none; }
+  #cursor { position: absolute; margin: -1px 0 0 -1px; line-height: 0; pointer-events: none; }
+  #fab { position: fixed; top: 10px; right: 10px; width: 44px; height: 44px; padding: 0; border-radius: 50%; font-size: 20px; opacity: .75; touch-action: none; z-index: 2; }
+  #menu { position: fixed; z-index: 3; width: min(300px, calc(100vw - 16px)); max-height: calc(100% - 16px); overflow-y: auto; padding: 8px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; background: #1a1e24; border: 1px solid #3a414b; border-radius: 10px; box-shadow: 0 8px 24px #0009; }
+  #menu button, #menu select { padding: 9px 4px; min-width: 0; }
+  #menu .half { grid-column: span 2; }
+  #menu .wide { grid-column: 1 / -1; }
+  #mousebar { flex: none; display: flex; gap: 6px; padding: 6px; }
+  #mousebar button { flex: 1; padding: 13px 0; touch-action: none; }
+  #typer { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; padding: 0; border: 0; font-size: 16px; }
+</style>
+</head>
+<body>
+
+<form id="login">
+  <h2>Remote Desktop</h2>
+  <input id="password" type="password" placeholder="Password" autocomplete="current-password" autocapitalize="off" required>
+  <button>Hubungkan</button>
+  <div id="message" role="alert"></div>
+</form>
+
+<div id="app" hidden>
+  <div id="view">
+    <canvas id="screen" tabindex="0"></canvas>
+    <div id="cursor" hidden>
+      <svg width="14" height="22" viewBox="0 0 14 22"><path d="M1 1v16l4-3.700 2.800 6.700 3-1.300-2.800-6.500H13z" fill="#fff" stroke="#000" stroke-width="1.300"/></svg>
+    </div>
+  </div>
+  <div id="mousebar" hidden>
+    <button data-button="0">Kiri</button>
+    <button data-button="1">Tengah</button>
+    <button data-button="2">Kanan</button>
+    <button id="scrollmode" aria-pressed="false">Scroll</button>
+  </div>
+  <button id="fab" aria-label="Menu" aria-expanded="false">☰</button>
+  <div id="menu" hidden>
+    <select id="quality" class="wide" aria-label="Kualitas gambar">
+      <option value="tajam">Kualitas: Tajam</option>
+      <option value="sedang" selected>Kualitas: Sedang</option>
+      <option value="hemat">Kualitas: Hemat data</option>
+    </select>
+    <button id="keyboard" class="half">Keyboard</button>
+    <button id="mousetoggle" class="half">Tombol mouse</button>
+    <button data-mod="Control">Ctrl</button>
+    <button data-mod="Alt">Alt</button>
+    <button data-mod="Shift">Shift</button>
+    <button data-mod="Meta">Super</button>
+    <button data-tap="Escape">Esc</button>
+    <button data-tap="Tab">Tab</button>
+    <button data-tap="Enter">Enter</button>
+    <button data-tap="Delete">Del</button>
+    <button data-tap="ArrowLeft">←</button>
+    <button data-tap="ArrowUp">↑</button>
+    <button data-tap="ArrowDown">↓</button>
+    <button data-tap="ArrowRight">→</button>
+    <button id="zoomreset" class="half" disabled>Reset zoom</button>
+    <button id="fullscreen" class="half">Layar penuh</button>
+    <button id="disconnect" class="wide">Putus</button>
+  </div>
+  <textarea id="typer" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const canvas = $("screen"), context = canvas.getContext("2d"), typer = $("typer");
+const view = $("view"), fab = $("fab"), menu = $("menu"), mousebar = $("mousebar");
+const VERSION = "__VERSION__";  // diisi server
+const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+let socket = null, reason = "";
+
+function send(data) {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data));
+}
+
+// ---------- koneksi ----------
+$("login").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (socket) return;
+  reason = "";
+  $("message").textContent = "";
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  const ws = socket = new WebSocket(`${scheme}//${location.host}/ws`);
+  ws.binaryType = "blob";
+  let drawing = Promise.resolve();
+
+  ws.onopen = () => ws.send(JSON.stringify({ password: $("password").value, version: VERSION }));
+  ws.onmessage = ({ data }) => {
+    if (typeof data !== "string") {
+      // gambar harus digambar berurutan karena tiap frame hanya berisi bagian yang berubah
+      drawing = drawing.then(() => draw(data)).catch(console.error).then(() => send({ t: "ack" }));
+      return;
+    }
+    const reply = JSON.parse(data);
+    if (reply.cursor) { remoteCursor(...reply.cursor); return; }
+    if (reply.reload) { location.reload(); return; }
+    if (reply.error) { reason = reply.error; return; }
+    $("login").hidden = true;
+    $("app").hidden = false;
+    send({ t: "quality", name: $("quality").value });
+    canvas.focus();
+  };
+  ws.onclose = () => {
+    socket = null;
+    clearModifiers();
+    releaseMouseButtons();
+    closeMenu();
+    resetZoom();
+    marker = null;
+    clearTimeout(syncTimer);
+    $("app").hidden = true;
+    $("login").hidden = false;
+    $("message").textContent = reason || "Koneksi terputus.";
+  };
+});
+
+async function draw(blob) {
+  const header = new DataView(await blob.slice(0, 8).arrayBuffer());
+  const [x, y, width, height] = [0, 2, 4, 6].map((offset) => header.getUint16(offset, true));
+  const bitmap = await createImageBitmap(blob.slice(8, blob.size, "image/jpeg"));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  context.drawImage(bitmap, x, y);
+  bitmap.close();
+}
+
+// ---------- zoom ----------
+const MAX_ZOOM = 5;
+let zoom = 1, panX = 0, panY = 0;
+
+function applyZoom() {
+  // gambar tidak boleh digeser keluar dari area tampilan
+  const maxX = Math.max(0, (canvas.offsetWidth * zoom - view.clientWidth) / 2);
+  const maxY = Math.max(0, (canvas.offsetHeight * zoom - view.clientHeight) / 2);
+  panX = clamp(panX, -maxX, maxX);
+  panY = clamp(panY, -maxY, maxY);
+  canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+  $("zoomreset").disabled = zoom === 1;
+  placeCursor();
+}
+
+// Ubah zoom sambil menjaga titik di bawah jari (from) tetap di bawah jari (to).
+function pinch(from, to) {
+  const box = view.getBoundingClientRect();
+  const centerX = box.left + box.width / 2, centerY = box.top + box.height / 2;
+  const next = clamp(zoom * (from.distance ? to.distance / from.distance : 1), 1, MAX_ZOOM);
+  panX = to.x - centerX - (from.x - centerX - panX) * next / zoom;
+  panY = to.y - centerY - (from.y - centerY - panY) * next / zoom;
+  zoom = next;
+  applyZoom();
+}
+
+function resetZoom() {
+  zoom = 1;
+  panX = panY = 0;
+  applyZoom();
+}
+
+const observer = new ResizeObserver(applyZoom);
+observer.observe(view);
+observer.observe(canvas);
+
+// ---------- kursor ----------
+let marker = null;  // posisi kursor di komputer tujuan (pecahan 0..1)
+let touching = matchMedia("(pointer: coarse)").matches;  // gambar kursor hanya untuk layar sentuh
+let lastNudge = 0, syncTimer = 0;
+
+function placeCursor() {
+  $("cursor").hidden = !(touching && marker);
+  if (!marker) return;
+  const box = canvas.getBoundingClientRect(), outer = view.getBoundingClientRect();
+  $("cursor").style.left = box.left - outer.left + marker.x * box.width + "px";
+  $("cursor").style.top = box.top - outer.top + marker.y * box.height + "px";
+}
+
+// Saat jari sedang menggeser, posisi dari server sedikit tertinggal; tunda agar kursor tidak bergetar.
+function remoteCursor(x, y) {
+  clearTimeout(syncTimer);
+  const wait = lastNudge + 300 - performance.now();
+  if (wait > 0) { syncTimer = setTimeout(() => remoteCursor(x, y), wait); return; }
+  marker = { x, y };
+  placeCursor();
+  if (!fingers.size) followCursor();  // jangan rebut tampilan saat sedang dicubit/digeser
+}
+
+// Saat di-zoom, fokus tampilan mengikuti kursor: begitu kursor keluar dari area tengah,
+// gambar digeser (applyZoom menahannya agar tidak melewati tepi layar).
+function followCursor() {
+  if (zoom === 1 || !marker) return;
+  const box = canvas.getBoundingClientRect(), outer = view.getBoundingClientRect();
+  const x = box.left + marker.x * box.width, y = box.top + marker.y * box.height;
+  const edgeX = outer.width * 0.35, edgeY = outer.height * 0.35;
+  panX += Math.max(0, outer.left + edgeX - x) - Math.max(0, x - (outer.right - edgeX));
+  panY += Math.max(0, outer.top + edgeY - y) - Math.max(0, y - (outer.bottom - edgeY));
+  applyZoom();
+}
+
+function position(event) {
+  const box = canvas.getBoundingClientRect();
+  return {
+    x: clamp((event.clientX - box.left) / box.width, 0, 1),
+    y: clamp((event.clientY - box.top) / box.height, 0, 1),
+  };
+}
+
+// Gerakan digabung per frame agar tidak membanjiri koneksi.
+let pendingMove = null, pendingNudge = null, scheduled = false;
+function flushMove() {
+  if (pendingMove) send(pendingMove);
+  if (pendingNudge) send(pendingNudge);
+  pendingMove = pendingNudge = null;
+}
+function scheduleFlush() {
+  if (scheduled) return;
+  scheduled = true;
+  requestAnimationFrame(() => { scheduled = false; flushMove(); });
+}
+function move(event) {
+  pendingMove = { t: "move", ...position(event) };
+  scheduleFlush();
+}
+// gerak relatif seperti touchpad, dipakai untuk layar sentuh
+function nudge(dx, dy) {
+  const box = canvas.getBoundingClientRect();
+  pendingNudge ??= { t: "nudge", dx: 0, dy: 0 };
+  pendingNudge.dx += dx / box.width;
+  pendingNudge.dy += dy / box.height;
+  lastNudge = performance.now();
+  if (marker) {
+    marker = { x: clamp(marker.x + dx / box.width, 0, 1), y: clamp(marker.y + dy / box.height, 0, 1) };
+    placeCursor();
+    followCursor();
+  }
+  scheduleFlush();
+}
+// tanpa "at", klik terjadi di posisi kursor sekarang
+function button(b, down, at) {
+  flushMove();
+  send({ t: "button", b, down, ...at });
+}
+function click(b, at) { button(b, true, at); button(b, false, at); }
+
+let scrollX = 0, scrollY = 0;
+function scroll(dx, dy, step) {
+  scrollX += dx;
+  scrollY += dy;
+  const x = Math.trunc(scrollX / step), y = Math.trunc(scrollY / step);
+  if (!x && !y) return;
+  scrollX -= x * step;
+  scrollY -= y * step;
+  send({ t: "scroll", dx: x, dy: -y });
+}
+
+// ---------- tombol mouse ----------
+const held = new Set();
+const mouseButtons = mousebar.querySelectorAll("[data-button]");
+let scrollMode = false;
+
+function setScrollMode(on) {
+  scrollMode = on;
+  $("scrollmode").classList.toggle("on", on);
+  $("scrollmode").setAttribute("aria-pressed", on);
+}
+
+function releaseMouseButtons() {
+  held.forEach((b) => button(b, false));
+  held.clear();
+  mouseButtons.forEach((el) => el.classList.remove("on"));
+}
+
+mouseButtons.forEach((el) => {
+  const b = Number(el.dataset.button);
+  el.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    el.setPointerCapture(event.pointerId);
+    closeMenu();
+    if (held.has(b)) return;
+    held.add(b);
+    el.classList.add("on");
+    button(b, true);
+  });
+  const release = () => {
+    if (!held.delete(b)) return;
+    el.classList.remove("on");
+    button(b, false);
+  };
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) el.addEventListener(type, release);
+});
+
+function showMouseBar(show) {
+  releaseMouseButtons();
+  setScrollMode(false);
+  mousebar.hidden = !show;
+  $("mousetoggle").classList.toggle("on", show);
+}
+showMouseBar(matchMedia("(pointer: coarse)").matches);
+onPress($("scrollmode"), () => setScrollMode(!scrollMode));
+
+// ---------- mouse dan sentuh di layar ----------
+// Sentuh bekerja seperti touchpad: menyentuh layar tidak memindahkan kursor.
+// Geser = gerakkan kursor (atau scroll bila tombol Scroll aktif), ketuk = klik kiri,
+// tahan = klik kanan, cubit = zoom, tahan tombol mouse sambil geser = drag.
+const fingers = new Map();
+let gesture = null;
+
+function twoFingers() {
+  const [a, b] = [...fingers.values()];
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
+}
+
+view.addEventListener("pointerdown", (event) => {
+  event.preventDefault();
+  if (!menu.hidden) { closeMenu(); return; }  // ketukan ini hanya menutup menu
+  touching = event.pointerType === "touch";
+  placeCursor();
+
+  if (event.pointerType !== "touch") {
+    if (event.target !== canvas) return;
+    canvas.setPointerCapture(event.pointerId);
+    canvas.focus();
+    button(event.button, true, position(event));
+    return;
+  }
+
+  view.setPointerCapture(event.pointerId);
+  fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  if (fingers.size > 1) {
+    clearTimeout(gesture?.timer);
+    gesture = { kind: "pinch" };
+    return;
+  }
+  const current = gesture = { kind: "idle", start: { x: event.clientX, y: event.clientY } };
+  if (held.size) { current.kind = "move"; return; }
+  current.kind = "press";
+  current.timer = setTimeout(() => {
+    current.kind = "done";
+    click(2);
+    navigator.vibrate?.(30);
+  }, 550);
+});
+
+view.addEventListener("pointermove", (event) => {
+  if (event.pointerType !== "touch") {
+    if (event.target === canvas) move(event);
+    return;
+  }
+  const finger = fingers.get(event.pointerId);
+  if (!finger || !gesture) return;
+  const before = gesture.kind === "pinch" && fingers.size === 2 ? twoFingers() : null;
+  let dx = event.clientX - finger.x, dy = event.clientY - finger.y;
+  finger.x = event.clientX;
+  finger.y = event.clientY;
+  if (before) { pinch(before, twoFingers()); return; }
+
+  if (gesture.kind === "press") {
+    dx = event.clientX - gesture.start.x;
+    dy = event.clientY - gesture.start.y;
+    if (Math.hypot(dx, dy) < 6) return;
+    clearTimeout(gesture.timer);
+    gesture.kind = scrollMode ? "scroll" : "move";
+    scrollX = scrollY = 0;
+  }
+  if (gesture.kind === "scroll") scroll(-dx, -dy, 30);
+  else if (gesture.kind === "move") nudge(dx, dy);
+});
+
+function pointerEnd(event) {
+  if (event.pointerType !== "touch") {
+    if (event.target === canvas) button(event.button, false, position(event));
+    return;
+  }
+  if (!fingers.delete(event.pointerId) || !gesture) return;
+  clearTimeout(gesture.timer);
+  if (gesture.kind === "press" && event.type === "pointerup") click(0);
+  if (!fingers.size) gesture = null;
+}
+view.addEventListener("pointerup", pointerEnd);
+view.addEventListener("pointercancel", pointerEnd);
+$("app").addEventListener("contextmenu", (event) => event.preventDefault());
+canvas.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  const unit = event.deltaMode === 1 ? 33 : 1;  // Firefox memakai satuan baris
+  scroll(event.deltaX * unit, event.deltaY * unit, 100);
+}, { passive: false });
+
+// ---------- ketukan tombol ----------
+// Setelah layar digeser, ketukan berikutnya bisa tidak memunculkan "click",
+// jadi tombol bereaksi saat jari/mouse diangkat.
+function onPress(el, action) {
+  let start = null;
+  el.addEventListener("pointerdown", (event) => {
+    event.preventDefault();  // jangan rebut fokus, supaya keyboard HP tetap terbuka
+    start = { x: event.clientX, y: event.clientY };
+  });
+  el.addEventListener("pointerup", (event) => {
+    if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 10) action();
+    start = null;
+  });
+  el.addEventListener("pointercancel", () => { start = null; });
+  el.addEventListener("click", (event) => { if (event.detail === 0) action(); });  // Enter/Spasi
+}
+
+// ---------- keyboard ----------
+function key(name, down, id = name) { send({ t: "key", key: name, id, down }); }
+function tap(name) { key(name, true); key(name, false); }
+
+function onKey(event) {
+  // keyboard HP sering melapor "Unidentified"; teksnya ditangani lewat event "input"
+  if (event.key === "Unidentified" || event.key === "Dead" || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  key(event.key, event.type === "keydown", event.code || event.key);
+  if (event.type === "keyup") releaseSticky(event.key);
+}
+for (const element of [canvas, typer]) {
+  element.addEventListener("keydown", onKey);
+  element.addEventListener("keyup", onKey);
+}
+
+function flushTyper() {
+  if (typer.value) send({ t: "text", text: typer.value });
+  else return;
+  typer.value = "";
+  releaseSticky();
+}
+typer.addEventListener("input", (event) => {
+  if (event.inputType === "deleteContentBackward") tap("Backspace");
+  else if (!event.isComposing) flushTyper();
+});
+typer.addEventListener("compositionend", flushTyper);
+
+// Tombol Ctrl/Alt/Shift/Super di menu: ketuk untuk menahan, ketuk lagi untuk melepas.
+const modifiers = [...document.querySelectorAll("[data-mod]")];
+function markModifiers() {
+  // ikon menu ikut menyala selama ada tombol yang tertahan
+  fab.classList.toggle("on", modifiers.some((el) => el.classList.contains("on")));
+}
+function clearModifiers() {
+  modifiers.forEach((el) => el.classList.remove("on"));
+  markModifiers();
+}
+function releaseSticky(pressed) {
+  if (["Control", "Alt", "Shift", "Meta"].includes(pressed)) return;
+  modifiers.forEach((el) => {
+    if (!el.classList.contains("on")) return;
+    el.classList.remove("on");
+    key(el.dataset.mod, false, "bar-" + el.dataset.mod);
+  });
+  markModifiers();
+}
+modifiers.forEach((el) => onPress(el, () => {
+  key(el.dataset.mod, el.classList.toggle("on"), "bar-" + el.dataset.mod);
+  markModifiers();
+}));
+document.querySelectorAll("[data-tap]").forEach((el) => onPress(el, () => {
+  tap(el.dataset.tap);
+  releaseSticky();
+}));
+
+// ---------- menu ----------
+function closeMenu() {
+  menu.hidden = true;
+  fab.setAttribute("aria-expanded", "false");
+}
+
+function openMenu() {
+  menu.hidden = false;
+  fab.setAttribute("aria-expanded", "true");
+  const anchor = fab.getBoundingClientRect(), width = menu.offsetWidth, height = menu.offsetHeight;
+  let top = anchor.bottom + 8;
+  if (top + height > innerHeight - 8) top = anchor.top - height - 8;
+  menu.style.left = clamp(anchor.right - width, 8, Math.max(8, innerWidth - width - 8)) + "px";
+  menu.style.top = clamp(top, 8, Math.max(8, innerHeight - height - 8)) + "px";
+}
+
+function toggleMenu() {
+  if (menu.hidden) openMenu();
+  else closeMenu();
+}
+
+// Ikon menu bisa digeser supaya tidak menutupi bagian layar yang dibutuhkan.
+let fabDrag = null;
+function placeFab(left, top) {
+  fab.style.right = "auto";
+  fab.style.left = clamp(left, 4, innerWidth - fab.offsetWidth - 4) + "px";
+  fab.style.top = clamp(top, 4, innerHeight - fab.offsetHeight - 4) + "px";
+}
+fab.addEventListener("pointerdown", (event) => {
+  event.preventDefault();
+  fab.setPointerCapture(event.pointerId);
+  fabDrag = { x: event.clientX, y: event.clientY, left: fab.offsetLeft, top: fab.offsetTop, moved: false };
+});
+fab.addEventListener("pointermove", (event) => {
+  if (!fabDrag) return;
+  const dx = event.clientX - fabDrag.x, dy = event.clientY - fabDrag.y;
+  if (!fabDrag.moved && Math.hypot(dx, dy) < 8) return;
+  fabDrag.moved = true;
+  closeMenu();
+  placeFab(fabDrag.left + dx, fabDrag.top + dy);
+});
+fab.addEventListener("pointerup", () => {
+  if (fabDrag && !fabDrag.moved) toggleMenu();
+  fabDrag = null;
+});
+fab.addEventListener("pointercancel", () => { fabDrag = null; });
+fab.addEventListener("click", (event) => { if (event.detail === 0) toggleMenu(); });
+window.addEventListener("resize", () => {
+  if (fab.style.left && !$("app").hidden) placeFab(fab.offsetLeft, fab.offsetTop);
+  if (!menu.hidden) openMenu();
+});
+
+onPress($("keyboard"), () => {
+  if (document.activeElement === typer) canvas.focus();
+  else typer.focus();
+  closeMenu();
+});
+onPress($("mousetoggle"), () => { showMouseBar(mousebar.hidden); closeMenu(); });
+onPress($("zoomreset"), () => { if (zoom !== 1) resetZoom(); closeMenu(); });
+onPress($("fullscreen"), async () => {
+  closeMenu();
+  if (document.fullscreenElement) return document.exitFullscreen();
+  await document.documentElement.requestFullscreen?.();
+  // di Chrome, ini membuat Esc, Alt+Tab, dll. ikut terkirim saat layar penuh
+  navigator.keyboard?.lock?.().catch(() => {});
+});
+onPress($("disconnect"), () => { reason = "Koneksi diputus."; socket?.close(); });
+
+$("quality").addEventListener("change", () => {
+  send({ t: "quality", name: $("quality").value });
+  closeMenu();
+  canvas.focus();
+});
+window.addEventListener("blur", () => {
+  clearModifiers();
+  releaseMouseButtons();
+  send({ t: "release" });
+});
+</script>
+</body>
+</html>
