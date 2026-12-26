@@ -134,12 +134,26 @@ as with any monitor.
   swipe = scroll, pinch = zoom. The **☰** menu is still available.
 - Choose **☰ → Putus** (Disconnect) when done. The extra monitor disappears and its windows return
   to the main screen. The same happens if the connection drops or the server stops.
-- The extra monitor's background may be black instead of the wallpaper.
 - If you use the **Plank** dock, its position is fixed automatically after the layout changes.
 
-**Linux (X11):** uses a free display port (for example HDMI) through `xrandr`, without root. It
-needs the `xrandr` and `cvt` programs (included in Linux Mint). Not every graphics card allows
-this; it has been tested on AMD Radeon (`amdgpu` driver).
+**Linux (X11):** uses a free display port (for example HDMI) through `xrandr`. It needs the
+`xrandr` and `cvt` programs (included in Linux Mint). Not every graphics card allows this; it has
+been tested on AMD Radeon (`amdgpu` driver).
+
+### Wallpaper and full screen (one-time setup)
+
+```bash
+sudo bash setup-monitor.sh
+```
+
+Without it the phone still shows the extra area, but the desktop (for example Cinnamon) doesn't
+treat it as a monitor: the background is black and apps can't maximize or go full screen there.
+
+When the phone connects, the monitor takes a few seconds to appear.
+
+The script installs a small root-owned command that can only mark an external display port as
+"connected" or restore it, plus a `sudo` rule letting your account run that one command without a
+password. Uninstall with `sudo bash setup-monitor.sh --remove`.
 
 If the server is force-killed and the extra monitor stays behind, start the server again (the
 leftover is removed automatically) or log out.
@@ -240,6 +254,7 @@ RD_PASSWORD='your-own-password' ./start.sh
 | Port already in use | Start with a different `--port`. |
 | The picture is slow or stutters | Choose **Hemat data** quality, use 5 GHz Wi-Fi, or connect with **USB tethering** and open the computer's USB IP address. On the same network, the LAN address is lighter than Tailscale. On a Linux laptop, turn off Wi-Fi power saving: `sudo iwconfig wlp2s0 power off`. |
 | Full screen doesn't work | Open the page in Google Chrome. |
+| The extra monitor is black, or apps can't go full screen there | Run `sudo bash setup-monitor.sh` once, then restart the server. |
 | The phone isn't detected over the cable | Check that the server was started with `--usb`, USB debugging is on, and the cable carries data (not charge-only). Check with `adb devices`. |
 | The laptop's internet uses the phone's data plan | That is caused by **USB tethering**. Use `--usb` instead, which doesn't change the network. |
 
@@ -262,6 +277,7 @@ smooth, then sharpened once the screen is still.
 |---|---|
 | `server.py` | Server: screen capture, input control, login, certificate |
 | `virtual_monitor.py` | Creates and removes the extra monitor |
+| `setup-monitor.sh` | One-time setup so the desktop recognizes the extra monitor |
 | `usb_cable.py` | USB cable connection (`adb reverse`) |
 | `static/index.html` | The controller page shown in the browser |
 | `requirements.txt` | Python dependencies |

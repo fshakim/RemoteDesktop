@@ -170,6 +170,7 @@ $("login").addEventListener("submit", (event) => {
     }
     const reply = JSON.parse(data);
     if ("cursor" in reply) { remoteCursor(reply.cursor); return; }
+    if (reply.notice) { showToast(reply.notice); return; }
     if (reply.reload) { location.reload(); return; }
     if (reply.error) { reason = reply.error; return; }
     $("login").hidden = true;

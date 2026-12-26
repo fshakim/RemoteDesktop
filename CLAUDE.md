@@ -8,6 +8,7 @@ Target: Linux X11 dan Windows, diakses lewat LAN atau Tailscale. Dokumentasi pen
 
 - `server.py`: seluruh backend (`Capturer`, `InputInjector`, `Server`)
 - `virtual_monitor.py`: monitor tambahan (xrandr di Linux)
+- `setup-monitor.sh`: memasang helper root + aturan sudo (dijalankan pengguna, sekali)
 - `usb_cable.py`: sambungan kabel USB (`--usb`, `adb reverse`)
 - `static/index.html`: seluruh frontend (HTML, CSS, JS dalam satu file, tanpa build step)
 - `start.sh`, `start.bat`: membuat venv di luar folder proyek lalu menjalankan server
@@ -48,6 +49,9 @@ Belum ada file uji di repo.
 - Tangkapan layar tidak memuat kursor; posisinya dikirim terpisah oleh `track_cursor`.
 - Mode monitor tambahan mengubah susunan layar asli. Di Xvfb pakai `VirtualMonitor` tiruan;
   uji nyata hanya dengan persetujuan pengguna dan pemulihan otomatis.
+- Muffin mengabaikan output berstatus "disconnected" (tanpa wallpaper/fullscreen). Karena itu
+  port dipaksa lewat `/sys/class/drm/*/status` memakai helper; harus selalu dikembalikan
+  (`release_connector`, catatan `forced-connector` untuk server yang mati paksa).
 - Plank menyimpan posisi layar lama setelah susunan monitor berubah; `refresh_dock` memaksanya
   menghitung ulang (mengubah sebentar kunci gsettings `monitor`).
 - Di mode monitor, sentuhan bersifat absolut (layar sentuh), bukan touchpad.

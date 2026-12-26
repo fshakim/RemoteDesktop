@@ -17,6 +17,9 @@ Catat **alamat** dan **password** yang muncul.
    - **Jadikan monitor tambahan** untuk memakai HP sebagai layar kedua (geser jendela ke sana
      dengan mouse komputer; selesai lewat **☰ → Putus**).
 
+**Sekali saja (Linux):** `sudo bash setup-monitor.sh`, agar monitor tambahan punya wallpaper dan
+aplikasi bisa fullscreen di sana.
+
 **Lewat kabel (Android):** jalankan `./start.sh --usb`, colok HP (USB debugging aktif), ketuk
 **Izinkan**, lalu buka `https://localhost:8443` di HP.
 

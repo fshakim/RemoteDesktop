@@ -389,6 +389,11 @@ class Server:
                 await ws.close()
                 return
             log.info("Monitor tambahan %(width)sx%(height)s di posisi %(left)s,%(top)s", region)
+            if not getattr(virtual, "recognized", True):
+                log.info("Untuk wallpaper & fullscreen di monitor tambahan: "
+                         "sudo bash setup-monitor.sh")
+                await ws.send_json({"notice": "Wallpaper dan fullscreen di monitor ini belum aktif. "
+                                              "Di komputer, jalankan sekali: sudo bash setup-monitor.sh"})
             await self.session(ws, region, extra_monitor=True)
         finally:
             virtual.remove()

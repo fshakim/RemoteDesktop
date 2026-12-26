@@ -126,12 +126,26 @@ menampilkan area barunya. Geser jendela ke sana dengan mouse komputer seperti ke
   geser = scroll, cubit = zoom. Menu **☰** tetap tersedia.
 - Pilih **☰ → Putus** untuk selesai. Monitor tambahan hilang dan jendelanya kembali ke layar utama.
   Hal yang sama terjadi kalau sambungan terputus atau server dihentikan.
-- Latar monitor tambahan bisa tampil hitam, bukan wallpaper.
 - Kalau memakai dock **Plank**, posisinya dirapikan otomatis setelah susunan layar berubah.
 
-**Linux (X11):** memakai port layar yang kosong (misalnya HDMI) lewat `xrandr`, tanpa root. Perlu
-program `xrandr` dan `cvt` (sudah ada di Linux Mint). Tidak semua kartu grafis mengizinkannya;
-sudah diuji pada AMD Radeon (driver `amdgpu`).
+**Linux (X11):** memakai port layar yang kosong (misalnya HDMI) lewat `xrandr`. Perlu program
+`xrandr` dan `cvt` (sudah ada di Linux Mint). Tidak semua kartu grafis mengizinkannya; sudah diuji
+pada AMD Radeon (driver `amdgpu`).
+
+### Wallpaper dan fullscreen (pasang sekali)
+
+```bash
+sudo bash setup-monitor.sh
+```
+
+Tanpa ini HP tetap menampilkan area tambahan, tetapi desktop (misalnya Cinnamon) tidak
+menganggapnya monitor: latarnya hitam dan aplikasi tidak bisa maximize atau fullscreen di sana.
+
+Saat HP tersambung, butuh beberapa detik sampai monitornya muncul.
+
+Skrip memasang perintah kecil milik root yang hanya bisa menandai port layar eksternal sebagai
+"tersambung" atau mengembalikannya, plus aturan `sudo` agar akun Anda boleh menjalankan perintah
+itu saja tanpa password. Copot dengan `sudo bash setup-monitor.sh --remove`.
 
 Kalau server dimatikan paksa dan monitor tambahannya tertinggal, jalankan lagi server (sisanya
 dibersihkan otomatis) atau logout.
@@ -230,6 +244,7 @@ RD_PASSWORD='password-sendiri' ./start.sh
 | Port sudah terpakai | Jalankan dengan `--port` lain. |
 | Gambar lambat atau tersendat | Pilih kualitas **Hemat data**, pakai WiFi 5 GHz, atau sambungkan lewat **USB tethering** lalu buka alamat IP USB komputer. Di jaringan yang sama, alamat LAN lebih ringan daripada Tailscale. Di laptop Linux, matikan hemat daya WiFi: `sudo iwconfig wlp2s0 power off`. |
 | Layar penuh tidak bisa | Buka di Google Chrome. |
+| Monitor tambahan hitam, atau aplikasi tidak bisa fullscreen di sana | Jalankan sekali `sudo bash setup-monitor.sh`, lalu jalankan ulang server. |
 | HP tidak terdeteksi lewat kabel | Pastikan server dijalankan dengan `--usb`, USB debugging aktif, dan kabelnya kabel data (bukan hanya pengisi daya). Cek dengan `adb devices`. |
 | Internet laptop memakai kuota HP | Itu efek **USB tethering**. Pakai `--usb` sebagai gantinya, karena tidak mengubah jaringan. |
 
@@ -251,6 +266,7 @@ lancar, lalu dipertajam setelah layar diam.
 |---|---|
 | `server.py` | Server: tangkapan layar, kontrol input, login, sertifikat |
 | `virtual_monitor.py` | Membuat dan menghapus monitor tambahan |
+| `setup-monitor.sh` | Pemasangan sekali agar monitor tambahan dikenali desktop |
 | `usb_cable.py` | Sambungan lewat kabel USB (`adb reverse`) |
 | `static/index.html` | Halaman pengendali di browser |
 | `requirements.txt` | Dependensi Python |

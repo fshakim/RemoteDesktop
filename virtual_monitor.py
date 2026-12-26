@@ -1,7 +1,9 @@
 """Monitor tambahan: desktop diperluas ke area baru yang gambarnya dikirim ke HP.
 
 Linux (X11): port layar yang kosong (mis. HDMI) diaktifkan dengan xrandr, seolah ada monitor
-tercolok. Tidak perlu root, dan pengaturannya hilang sendiri saat logout.
+tercolok. Window manager (mis. Cinnamon) baru menganggapnya monitor sungguhan — ada wallpaper,
+aplikasi bisa maximize/fullscreen — kalau port itu juga dipaksa berstatus "tersambung". Itu butuh
+root, lewat perintah kecil yang dipasang sekali oleh setup-monitor.sh.
 Windows: Windows tidak bisa membuat layar tanpa driver, jadi dipakai monitor kedua yang sudah ada
 (monitor fisik atau driver layar virtual).
 """
@@ -15,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import mss
 
@@ -26,6 +29,11 @@ SIDES = {"kanan": "--right-of", "kiri": "--left-of", "atas": "--above", "bawah":
 # nama mode memuat PID, supaya sisa dari server yang mati paksa bisa dikenali
 MODE_NAME = re.compile(r"^rd_(\d+)_\d+x\d+$")
 OUTPUT_LINE = re.compile(r"^(\S+) (connected|disconnected)( primary)?(?: (\d+)x(\d+)\+(\d+)\+(\d+))?")
+
+
+HELPER = "/usr/local/sbin/remotedesktop-connector"
+SYSFS = Path("/sys/class/drm")
+EXTERNAL_PORT = re.compile(r"^card\d+-(HDMI-A|DP|DVI-I|DVI-D|VGA)-\d+$")
 
 
 class MonitorError(Exception):
@@ -62,11 +70,48 @@ def parse_outputs(text):
     return outputs
 
 
-def turn_off(output, mode):
+def state_file():
+    """Catatan port yang sedang dipaksa, agar bisa dikembalikan kalau server mati mendadak."""
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base) / "remotedesktop" / "forced-connector"
+
+
+def helper_ready():
+    if not os.path.exists(HELPER):
+        return False
+    return subprocess.run(["sudo", "-n", "-l", HELPER], capture_output=True,
+                          timeout=10).returncode == 0
+
+
+def set_connector(action, connector):
+    subprocess.run(["sudo", "-n", HELPER, action, connector], check=True,
+                   capture_output=True, text=True, timeout=15)
+
+
+def free_connector():
+    """Port layar eksternal yang tidak terpakai menurut kernel (HDMI didahulukan)."""
+    free = [path.name for path in sorted(SYSFS.glob("card*-*"))
+            if EXTERNAL_PORT.match(path.name)
+            and (path / "status").read_text().strip() == "disconnected"]
+    return min(free, key=lambda name: "HDMI" not in name, default=None)
+
+
+def release_connector(connector):
+    try:
+        set_connector("detect", connector)
+        state_file().unlink(missing_ok=True)
+        xrandr("--query")  # membuat X memeriksa ulang port
+    except (OSError, subprocess.SubprocessError):
+        log.warning("Gagal mengembalikan status port %s", connector, exc_info=True)
+
+
+def turn_off(output, mode, connector=None):
     """Matikan monitor tambahan dan rapikan posisi monitor lain."""
     xrandr("--output", output, "--off", check=False)
     xrandr("--delmode", output, mode, check=False)
     xrandr("--rmmode", mode, check=False)
+    if connector:
+        release_connector(connector)
     # Kalau tadi diletakkan di kiri/atas, monitor lain tergeser dan harus dikembalikan ke 0,0.
     active = {n: o["geometry"] for n, o in parse_outputs(xrandr("--query")).items() if o["geometry"]}
     if not active:
@@ -130,20 +175,24 @@ def remove_leftovers():
         return
     try:
         for name, output in parse_outputs(xrandr("--query")).items():
-            if output["connected"]:
-                continue
             for mode in output["modes"]:
                 match = MODE_NAME.match(mode)
                 if match and (int(match[1]) == os.getpid() or not process_alive(int(match[1]))):
                     log.info("Membersihkan monitor tambahan di %s", name)
                     turn_off(name, mode)
-    except (OSError, subprocess.SubprocessError):
+        record = state_file()
+        if record.exists():
+            pid, connector = record.read_text().split()
+            if int(pid) == os.getpid() or not process_alive(int(pid)):
+                release_connector(connector)
+    except (OSError, ValueError, subprocess.SubprocessError):
         log.warning("Tidak bisa memeriksa sisa monitor tambahan")
 
 
 class VirtualMonitor:
     def __init__(self):
-        self.output = self.mode = None
+        self.output = self.mode = self.connector = None
+        self.recognized = True  # apakah window manager menganggapnya monitor sungguhan
 
     def create(self, width, height, side="kanan"):
         """Aktifkan monitor tambahan; kembalikan areanya {left, top, width, height}."""
@@ -166,21 +215,49 @@ class VirtualMonitor:
                         key=lambda n: not outputs[n]["primary"])
         if not free or not active:
             raise MonitorError("Tidak ada port layar kosong untuk monitor tambahan.")
+        primary = active[0]
+        forced = self._plug_in(outputs)
+        self.recognized = forced is not None
 
         modeline = subprocess.run(["cvt", str(width), str(height), "60"], check=True,
                                   capture_output=True, text=True, timeout=15).stdout
         timings = modeline.split("Modeline", 1)[1].split()[1:]
-        self.output, self.mode = free[0], f"rd_{os.getpid()}_{width}x{height}"
+        self.output, self.mode = forced or free[0], f"rd_{os.getpid()}_{width}x{height}"
         xrandr("--newmode", self.mode, *timings)
         xrandr("--addmode", self.output, self.mode)
-        xrandr("--output", self.output, "--mode", self.mode, SIDES.get(side, "--right-of"), active[0])
-
-        geometry = parse_outputs(xrandr("--query"))[self.output]["geometry"]
-        if not geometry:
+        for _ in range(3):  # desktop bisa menimpa pengaturan sesaat setelah "monitor dicolok"
+            xrandr("--output", primary, "--primary", "--output", self.output, "--mode", self.mode,
+                   SIDES.get(side, "--right-of"), primary)
+            if forced:
+                time.sleep(1.5)
+            geometry = parse_outputs(xrandr("--query"))[self.output]["geometry"]
+            if geometry and geometry[:2] == (width, height):
+                break
+        else:
             raise MonitorError("Kartu grafis menolak mengaktifkan monitor tambahan.")
         threading.Thread(target=refresh_dock).start()  # tidak perlu ditunggu HP
         w, h, x, y = geometry
         return {"left": x, "top": y, "width": w, "height": h}
+
+    def _plug_in(self, before):
+        """Paksa satu port berstatus tersambung; kembalikan nama output xrandr-nya (atau None)."""
+        connector = free_connector() if helper_ready() else None
+        if connector is None:
+            return None
+        record = state_file()
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(f"{os.getpid()} {connector}")
+        self.connector = connector
+        set_connector("on", connector)
+        for _ in range(10):
+            after = parse_outputs(xrandr("--query"))
+            new = [n for n, o in after.items()
+                   if o["connected"] and not before.get(n, {}).get("connected")]
+            if new:
+                time.sleep(2)  # tunggu desktop selesai mengatur monitor "baru" sebelum ditimpa
+                return new[0]
+            time.sleep(0.5)
+        raise MonitorError("Port layar tidak bereaksi saat dipaksa tersambung.")
 
     def _existing_windows_monitor(self):
         with mss.MSS() as sct:
@@ -191,10 +268,11 @@ class VirtualMonitor:
         return dict(extras[-1])
 
     def remove(self):
-        if self.output is None:
-            return
         try:
-            turn_off(self.output, self.mode)
+            if self.output is not None:
+                turn_off(self.output, self.mode, self.connector)
+            elif self.connector is not None:
+                release_connector(self.connector)
         except (OSError, subprocess.SubprocessError):
             log.warning("Gagal mematikan monitor tambahan", exc_info=True)
-        self.output = self.mode = None
+        self.output = self.mode = self.connector = None
