@@ -366,12 +366,16 @@ class Server:
                 if first.get("mode") == "monitor":
                     await self.monitor_session(ws, first)
                 else:
-                    with mss.MSS() as sct:
-                        region = dict(sct.monitors[self.monitor_index])
-                    await self.session(ws, region)
+                    region = self.current_monitor()
+                    await self.session(ws, region, self.current_monitor)
             finally:
                 log.info("Terputus: %s", request.remote)
         return ws
+
+    def current_monitor(self):
+        with mss.MSS() as sct:
+            monitors = sct.monitors
+            return dict(monitors[min(self.monitor_index, len(monitors) - 1)])
 
     async def monitor_session(self, ws, hello):
         """HP menjadi monitor tambahan: buat layarnya, kirim gambarnya, lalu hapus lagi."""
@@ -394,11 +398,12 @@ class Server:
                          "sudo bash setup-monitor.sh")
                 await ws.send_json({"notice": "Wallpaper dan fullscreen di monitor ini belum aktif. "
                                               "Di komputer, jalankan sekali: sudo bash setup-monitor.sh"})
-            await self.session(ws, region, extra_monitor=True)
+            await self.session(ws, region, virtual.region, extra_monitor=True)
         finally:
             virtual.remove()
 
-    async def session(self, ws, region, extra_monitor=False):
+    async def session(self, ws, region, locate, extra_monitor=False):
+        """Layani satu pengendali. locate() mengembalikan area layar terkini (None = hilang)."""
         loop = asyncio.get_running_loop()
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         capturer = Capturer(region)
@@ -406,16 +411,42 @@ class Server:
         # Browser membalas "ack" tiap frame; ini mencegah antrean menumpuk di WiFi lambat.
         slots = asyncio.Semaphore(MAX_FRAMES_IN_FLIGHT)
         unacked = 0
+        failing = False
+
+        async def watch_layout():
+            # Susunan layar bisa berubah saat tersambung (pengaturan Display, monitor dicabut).
+            missing = 0
+            while not ws.closed:
+                await asyncio.sleep(1)
+                try:
+                    current = await loop.run_in_executor(None, locate)
+                except Exception:
+                    continue
+                if current is None:
+                    missing += 1
+                    if missing >= 2:  # sekali bisa saja karena layar sedang diatur ulang
+                        log.info("Monitor tambahan dimatikan dari luar aplikasi")
+                        await ws.send_json({"error": "Monitor tambahan dimatikan di komputer. "
+                                                     "Sambungkan lagi."})
+                        await ws.close()
+                    continue
+                missing = 0
+                if current != region:
+                    log.info("Susunan layar berubah: %(width)sx%(height)s di %(left)s,%(top)s", current)
+                    region.update(current)  # dipakai bersama oleh capturer dan injector
 
         async def stream():
-            nonlocal unacked
+            nonlocal unacked, failing
             while not ws.closed:
                 await slots.acquire()
                 started = loop.time()
                 try:
                     frame = await loop.run_in_executor(executor, capturer.grab)
+                    failing = False
                 except Exception:
-                    log.exception("Gagal mengambil layar")
+                    if not failing:  # cukup sekali, jangan banjiri terminal
+                        log.warning("Gagal mengambil layar, dicoba lagi", exc_info=True)
+                    failing = True
                     frame = None
                     await asyncio.sleep(1)
                 if frame is None:
@@ -445,6 +476,7 @@ class Server:
         await ws.send_json({"ok": True})
         streamer = asyncio.create_task(stream())
         tracker = asyncio.create_task(track_cursor())
+        watcher = asyncio.create_task(watch_layout())
         try:
             async for message in ws:
                 if message.type != WSMsgType.TEXT:
@@ -466,7 +498,8 @@ class Server:
         finally:
             streamer.cancel()
             tracker.cancel()
-            await asyncio.gather(streamer, tracker, return_exceptions=True)
+            watcher.cancel()
+            await asyncio.gather(streamer, tracker, watcher, return_exceptions=True)
             injector.close()
             await loop.run_in_executor(executor, capturer.close)
             executor.shutdown(wait=False)

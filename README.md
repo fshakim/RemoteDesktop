@@ -126,6 +126,8 @@ menampilkan area barunya. Geser jendela ke sana dengan mouse komputer seperti ke
   geser = scroll, cubit = zoom. Menu **☰** tetap tersedia.
 - Pilih **☰ → Putus** untuk selesai. Monitor tambahan hilang dan jendelanya kembali ke layar utama.
   Hal yang sama terjadi kalau sambungan terputus atau server dihentikan.
+- Posisi dan ukuran monitor tambahan boleh diubah di pengaturan Display; gambar di HP ikut
+  menyesuaikan.
 - Kalau memakai dock **Plank**, posisinya dirapikan otomatis setelah susunan layar berubah.
 
 **Linux (X11):** memakai port layar yang kosong (misalnya HDMI) lewat `xrandr`. Perlu program
@@ -244,6 +246,7 @@ RD_PASSWORD='password-sendiri' ./start.sh
 | Port sudah terpakai | Jalankan dengan `--port` lain. |
 | Gambar lambat atau tersendat | Pilih kualitas **Hemat data**, pakai WiFi 5 GHz, atau sambungkan lewat **USB tethering** lalu buka alamat IP USB komputer. Di jaringan yang sama, alamat LAN lebih ringan daripada Tailscale. Di laptop Linux, matikan hemat daya WiFi: `sudo iwconfig wlp2s0 power off`. |
 | Layar penuh tidak bisa | Buka di Google Chrome. |
+| Muncul "Monitor tambahan dimatikan di komputer" | Monitor itu dimatikan lewat pengaturan Display atau program lain. Login lagi dari HP. |
 | Monitor tambahan hitam, atau aplikasi tidak bisa fullscreen di sana | Jalankan sekali `sudo bash setup-monitor.sh`, lalu jalankan ulang server. |
 | HP tidak terdeteksi lewat kabel | Pastikan server dijalankan dengan `--usb`, USB debugging aktif, dan kabelnya kabel data (bukan hanya pengisi daya). Cek dengan `adb devices`. |
 | Internet laptop memakai kuota HP | Itu efek **USB tethering**. Pakai `--usb` sebagai gantinya, karena tidak mengubah jaringan. |

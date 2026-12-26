@@ -208,6 +208,20 @@ class VirtualMonitor:
             self.remove()
             raise
 
+    def region(self):
+        """Area monitor tambahan saat ini, atau None kalau sudah dimatikan pihak lain."""
+        if sys.platform == "win32":
+            try:
+                return self._existing_windows_monitor()
+            except MonitorError:
+                return None
+        # --current: tidak memeriksa ulang perangkat keras, jadi murah dan tidak membuat tersendat
+        output = parse_outputs(xrandr("--current")).get(self.output)
+        if not output or not output["geometry"]:
+            return None
+        w, h, x, y = output["geometry"]
+        return {"left": x, "top": y, "width": w, "height": h}
+
     def _create_x11(self, width, height, side):
         outputs = parse_outputs(xrandr("--query"))
         free = [n for n, o in outputs.items() if not o["connected"] and not o["geometry"]]

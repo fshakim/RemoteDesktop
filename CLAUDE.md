@@ -48,7 +48,10 @@ Belum ada file uji di repo.
   diam (`MOTION_*`, `SHARPEN_AFTER`).
 - Tangkapan layar tidak memuat kursor; posisinya dikirim terpisah oleh `track_cursor`.
 - Mode monitor tambahan mengubah susunan layar asli. Di Xvfb pakai `VirtualMonitor` tiruan;
-  uji nyata hanya dengan persetujuan pengguna dan pemulihan otomatis.
+  uji nyata hanya dengan persetujuan pengguna dan pemulihan otomatis. Proses pengaman cadangan
+  (`setsid ... sleep`) **wajib dimatikan setelah uji**, kalau tidak ia mematikan monitor yang
+  sedang dipakai pengguna.
+- Susunan layar bisa berubah saat tersambung; `watch_layout` memperbarui `region` atau menutup sesi.
 - Muffin mengabaikan output berstatus "disconnected" (tanpa wallpaper/fullscreen). Karena itu
   port dipaksa lewat `/sys/class/drm/*/status` memakai helper; harus selalu dikembalikan
   (`release_connector`, catatan `forced-connector` untuk server yang mati paksa).
