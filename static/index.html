@@ -14,11 +14,15 @@
   button:disabled { opacity: .4; cursor: default; }
   button.on { background: #2563eb; border-color: #2563eb; }
   #login { height: 100%; display: grid; place-content: center; gap: 10px; text-align: center; }
-  #message { min-height: 1.4em; color: #f87171; }
+  #message { min-height: 1.4em; max-width: min(320px, 90vw); color: #f87171; }
+  #login button.primary { background: #2563eb; border-color: #2563eb; }
+  #login label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #9aa0a6; }
   #app { height: 100dvh; display: flex; flex-direction: column; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   #view { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; touch-action: none; }
   #screen { max-width: 100%; max-height: 100%; touch-action: none; outline: none; }
   #cursor { position: absolute; margin: -1px 0 0 -1px; line-height: 0; pointer-events: none; }
+  #app.monitor #cursor { transition: left 40ms linear, top 40ms linear; }  /* haluskan jeda WiFi */
+  #toast { position: fixed; left: 8px; right: 8px; bottom: 70px; z-index: 4; padding: 10px; text-align: center; background: #7f1d1d; border-radius: 8px; }
   #fab { position: fixed; top: 10px; right: 10px; width: 44px; height: 44px; padding: 0; border-radius: 50%; font-size: 20px; opacity: .75; touch-action: none; z-index: 2; }
   #menu { position: fixed; z-index: 3; width: min(300px, calc(100vw - 16px)); max-height: calc(100% - 16px); overflow-y: auto; padding: 8px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; background: #1a1e24; border: 1px solid #3a414b; border-radius: 10px; box-shadow: 0 8px 24px #0009; }
   #menu button, #menu select { padding: 9px 4px; min-width: 0; }
@@ -34,7 +38,16 @@
 <form id="login">
   <h2>Remote Desktop</h2>
   <input id="password" type="password" placeholder="Password" autocomplete="current-password" autocapitalize="off" required>
-  <button>Hubungkan</button>
+  <button class="primary" value="remote">Remote Desktop</button>
+  <button value="monitor">Jadikan monitor tambahan</button>
+  <label>Letak monitor tambahan
+    <select id="side">
+      <option value="kanan">Kanan</option>
+      <option value="kiri">Kiri</option>
+      <option value="atas">Atas</option>
+      <option value="bawah">Bawah</option>
+    </select>
+  </label>
   <div id="message" role="alert"></div>
 </form>
 
@@ -76,6 +89,7 @@
     <button id="fullscreen" class="half">Layar penuh</button>
     <button id="disconnect" class="wide">Putus</button>
   </div>
+  <div id="toast" role="alert" hidden></div>
   <textarea id="typer" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
 </div>
 
@@ -86,6 +100,39 @@ const view = $("view"), fab = $("fab"), menu = $("menu"), mousebar = $("mousebar
 const VERSION = "__VERSION__";  // diisi server
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 let socket = null, reason = "";
+let monitorMode = false;  // true: HP dipakai sebagai monitor tambahan
+let wakeLock = null;
+
+let toastTimer = 0;
+function showToast(text) {
+  $("toast").textContent = text;
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $("toast").hidden = true; }, 6000);
+}
+
+// sebagian browser lama hanya mengenal nama berawalan "webkit"
+const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+const exitFullscreen = () => (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
+async function enterFullscreen() {
+  const root = document.documentElement;
+  const request = root.requestFullscreen || root.webkitRequestFullscreen;
+  try {
+    if (!request) throw new Error("tidak didukung");
+    await request.call(root);
+    await screen.orientation?.lock?.("landscape").catch(() => {});
+  } catch {
+    showToast("Browser ini tidak mengizinkan layar penuh. Coba buka di Google Chrome.");
+  }
+}
+
+// layar HP jangan sampai tidur selama tersambung
+async function keepAwake() {
+  try { wakeLock = await navigator.wakeLock?.request("screen"); } catch {}
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && socket) keepAwake();
+});
 
 function send(data) {
   if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data));
@@ -97,12 +144,24 @@ $("login").addEventListener("submit", (event) => {
   if (socket) return;
   reason = "";
   $("message").textContent = "";
+  monitorMode = event.submitter?.value === "monitor";
+  if (monitorMode && matchMedia("(pointer: coarse)").matches) {
+    enterFullscreen();  // harus dipanggil langsung dari ketukan tombol
+  }
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = socket = new WebSocket(`${scheme}//${location.host}/ws`);
   ws.binaryType = "blob";
   let drawing = Promise.resolve();
 
-  ws.onopen = () => ws.send(JSON.stringify({ password: $("password").value, version: VERSION }));
+  ws.onopen = () => ws.send(JSON.stringify({
+    password: $("password").value,
+    version: VERSION,
+    mode: monitorMode ? "monitor" : "remote",
+    side: $("side").value,
+    // ukuran layar fisik, untuk menentukan resolusi monitor tambahan
+    width: Math.round(screen.width * devicePixelRatio),
+    height: Math.round(screen.height * devicePixelRatio),
+  }));
   ws.onmessage = ({ data }) => {
     if (typeof data !== "string") {
       // gambar harus digambar berurutan karena tiap frame hanya berisi bagian yang berubah
@@ -110,16 +169,21 @@ $("login").addEventListener("submit", (event) => {
       return;
     }
     const reply = JSON.parse(data);
-    if (reply.cursor) { remoteCursor(...reply.cursor); return; }
+    if ("cursor" in reply) { remoteCursor(reply.cursor); return; }
     if (reply.reload) { location.reload(); return; }
     if (reply.error) { reason = reply.error; return; }
     $("login").hidden = true;
     $("app").hidden = false;
+    $("app").classList.toggle("monitor", monitorMode);
+    showMouseBar(!monitorMode && matchMedia("(pointer: coarse)").matches);
     send({ t: "quality", name: $("quality").value });
+    keepAwake();
     canvas.focus();
   };
   ws.onclose = () => {
     socket = null;
+    wakeLock?.release().catch(() => {});
+    if (monitorMode && fullscreenElement()) exitFullscreen();
     clearModifiers();
     releaseMouseButtons();
     closeMenu();
@@ -186,7 +250,7 @@ let touching = matchMedia("(pointer: coarse)").matches;  // gambar kursor hanya 
 let lastNudge = 0, syncTimer = 0;
 
 function placeCursor() {
-  $("cursor").hidden = !(touching && marker);
+  $("cursor").hidden = !((touching || monitorMode) && marker);
   if (!marker) return;
   const box = canvas.getBoundingClientRect(), outer = view.getBoundingClientRect();
   $("cursor").style.left = box.left - outer.left + marker.x * box.width + "px";
@@ -194,11 +258,11 @@ function placeCursor() {
 }
 
 // Saat jari sedang menggeser, posisi dari server sedikit tertinggal; tunda agar kursor tidak bergetar.
-function remoteCursor(x, y) {
+function remoteCursor(at) {
   clearTimeout(syncTimer);
   const wait = lastNudge + 300 - performance.now();
-  if (wait > 0) { syncTimer = setTimeout(() => remoteCursor(x, y), wait); return; }
-  marker = { x, y };
+  if (wait > 0) { syncTimer = setTimeout(() => remoteCursor(at), wait); return; }
+  marker = at && { x: at[0], y: at[1] };  // null: kursor sedang di layar lain
   placeCursor();
   if (!fingers.size) followCursor();  // jangan rebut tampilan saat sedang dicubit/digeser
 }
@@ -213,6 +277,12 @@ function followCursor() {
   panX += Math.max(0, outer.left + edgeX - x) - Math.max(0, x - (outer.right - edgeX));
   panY += Math.max(0, outer.top + edgeY - y) - Math.max(0, y - (outer.bottom - edgeY));
   applyZoom();
+}
+
+function onImage(event) {
+  const box = canvas.getBoundingClientRect();
+  return event.clientX >= box.left && event.clientX <= box.right
+      && event.clientY >= box.top && event.clientY <= box.bottom;
 }
 
 function position(event) {
@@ -351,17 +421,23 @@ view.addEventListener("pointerdown", (event) => {
   }
   const current = gesture = { kind: "idle", start: { x: event.clientX, y: event.clientY } };
   if (held.size) { current.kind = "move"; return; }
+  // Sebagai monitor tambahan, HP berlaku seperti layar sentuh: klik tepat di titik yang disentuh.
+  if (monitorMode) {
+    if (!onImage(event)) return;
+    current.at = position(event);
+  }
   current.kind = "press";
   current.timer = setTimeout(() => {
     current.kind = "done";
-    click(2);
+    click(2, current.at);
     navigator.vibrate?.(30);
   }, 550);
 });
 
 view.addEventListener("pointermove", (event) => {
   if (event.pointerType !== "touch") {
-    if (event.target === canvas) move(event);
+    // sebagai monitor, mouse yang sekadar lewat tidak boleh menarik kursor komputer
+    if (event.target === canvas && (!monitorMode || event.buttons)) move(event);
     return;
   }
   const finger = fingers.get(event.pointerId);
@@ -377,8 +453,9 @@ view.addEventListener("pointermove", (event) => {
     dy = event.clientY - gesture.start.y;
     if (Math.hypot(dx, dy) < 6) return;
     clearTimeout(gesture.timer);
-    gesture.kind = scrollMode ? "scroll" : "move";
+    gesture.kind = scrollMode || monitorMode ? "scroll" : "move";
     scrollX = scrollY = 0;
+    if (gesture.at) send({ t: "move", ...gesture.at });  // scroll di tempat yang disentuh
   }
   if (gesture.kind === "scroll") scroll(-dx, -dy, 30);
   else if (gesture.kind === "move") nudge(dx, dy);
@@ -391,7 +468,7 @@ function pointerEnd(event) {
   }
   if (!fingers.delete(event.pointerId) || !gesture) return;
   clearTimeout(gesture.timer);
-  if (gesture.kind === "press" && event.type === "pointerup") click(0);
+  if (gesture.kind === "press" && event.type === "pointerup") click(0, gesture.at);
   if (!fingers.size) gesture = null;
 }
 view.addEventListener("pointerup", pointerEnd);
@@ -537,8 +614,8 @@ onPress($("mousetoggle"), () => { showMouseBar(mousebar.hidden); closeMenu(); })
 onPress($("zoomreset"), () => { if (zoom !== 1) resetZoom(); closeMenu(); });
 onPress($("fullscreen"), async () => {
   closeMenu();
-  if (document.fullscreenElement) return document.exitFullscreen();
-  await document.documentElement.requestFullscreen?.();
+  if (fullscreenElement()) return exitFullscreen();
+  await enterFullscreen();
   // di Chrome, ini membuat Esc, Alt+Tab, dll. ikut terkirim saat layar penuh
   navigator.keyboard?.lock?.().catch(() => {});
 });

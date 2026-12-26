@@ -12,7 +12,13 @@ Catat **alamat** dan **password** yang muncul.
 1. Sambungkan ke WiFi yang sama (dari luar rumah: nyalakan Tailscale).
 2. Buka alamatnya di browser, **lengkap dengan `https://`**.
 3. Muncul peringatan? Pilih **Lanjutan → Tetap buka**.
-4. Masukkan password.
+4. Masukkan password, lalu pilih:
+   - **Remote Desktop** untuk mengendalikan komputer, atau
+   - **Jadikan monitor tambahan** untuk memakai HP sebagai layar kedua (geser jendela ke sana
+     dengan mouse komputer; selesai lewat **☰ → Putus**).
+
+**Lewat kabel (Android):** jalankan `./start.sh --usb`, colok HP (USB debugging aktif), ketuk
+**Izinkan**, lalu buka `https://localhost:8443` di HP.
 
 ## 3. Kontrol di HP
 

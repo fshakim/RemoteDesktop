@@ -10,6 +10,8 @@ Perangkat pengendali tidak perlu memasang aplikasi apa pun.
 - Layar tampil langsung di browser, dengan tiga pilihan kualitas
 - Mouse dan keyboard, termasuk pintasan seperti Ctrl+Shift+T
 - Di HP: layar berfungsi sebagai touchpad, plus tombol mouse, scroll, dan zoom
+- HP bisa dijadikan monitor tambahan
+- HP Android bisa disambungkan lewat kabel USB, tanpa WiFi
 - Koneksi terenkripsi (HTTPS) dan dilindungi password
 
 ## Menjalankan
@@ -76,7 +78,7 @@ Sambungkan HP ke WiFi yang sama dengan komputer.
 
 1. Ketik alamat dari terminal, lengkap dengan `https://`.
 2. Muncul "Koneksi Anda tidak pribadi": ketuk **Lanjutan → Lanjutkan ke …**.
-3. Masukkan password, lalu ketuk **Hubungkan**.
+3. Masukkan password, lalu ketuk **Remote Desktop** atau **Jadikan monitor tambahan**.
 
 Agar mudah dibuka lagi: **⋮ → Tambahkan ke layar utama**.
 
@@ -84,7 +86,7 @@ Agar mudah dibuka lagi: **⋮ → Tambahkan ke layar utama**.
 
 1. Ketik alamat dari terminal, lengkap dengan `https://`.
 2. Muncul peringatan: ketuk **Tampilkan Detail → kunjungi situs web ini**.
-3. Masukkan password, lalu ketuk **Hubungkan**.
+3. Masukkan password, lalu ketuk **Remote Desktop** atau **Jadikan monitor tambahan**.
 
 iPhone belum diuji. Safari kadang menolak sambungan ke sertifikat buatan sendiri walaupun
 halamannya terbuka. Jika itu terjadi, pakai Tailscale (lihat di bawah) dan jalankan server dengan
@@ -113,11 +115,56 @@ di browser dengan yang tampil di terminal.
 Pasang [Tailscale](https://tailscale.com) di kedua perangkat, lalu buka
 `https://IP-tailscale-komputer:8443`. Jangan membuka port ke internet lewat port forwarding.
 
+## HP sebagai monitor tambahan
+
+Di halaman login, pilih **Jadikan monitor tambahan**. Desktop komputer diperluas, dan HP
+menampilkan area barunya. Geser jendela ke sana dengan mouse komputer seperti ke monitor biasa.
+
+- **Letak monitor tambahan** menentukan arah HP berada: kanan, kiri, atas, atau bawah.
+- Resolusinya 720 baris, mendatar, mengikuti bentuk layar HP. Putar HP ke posisi mendatar.
+- Menyentuh layar HP berlaku seperti layar sentuh: ketuk = klik di titik itu, tahan = klik kanan,
+  geser = scroll, cubit = zoom. Menu **☰** tetap tersedia.
+- Pilih **☰ → Putus** untuk selesai. Monitor tambahan hilang dan jendelanya kembali ke layar utama.
+  Hal yang sama terjadi kalau sambungan terputus atau server dihentikan.
+- Latar monitor tambahan bisa tampil hitam, bukan wallpaper.
+- Kalau memakai dock **Plank**, posisinya dirapikan otomatis setelah susunan layar berubah.
+
+**Linux (X11):** memakai port layar yang kosong (misalnya HDMI) lewat `xrandr`, tanpa root. Perlu
+program `xrandr` dan `cvt` (sudah ada di Linux Mint). Tidak semua kartu grafis mengizinkannya;
+sudah diuji pada AMD Radeon (driver `amdgpu`).
+
+Kalau server dimatikan paksa dan monitor tambahannya tertinggal, jalankan lagi server (sisanya
+dibersihkan otomatis) atau logout.
+
+**Windows:** Windows tidak bisa membuat layar tanpa driver. Mode ini hanya menampilkan monitor
+kedua yang sudah ada, baik monitor fisik maupun
+[driver layar virtual](https://github.com/VirtualDrivers/Virtual-Display-Driver). Belum diuji.
+
+## Lewat kabel USB
+
+Untuk HP Android. Data lewat kabel, jadi tidak perlu WiFi dan biasanya jauh lebih lancar,
+terutama sebagai monitor tambahan.
+
+1. **Di HP, sekali saja:** aktifkan **Opsi pengembang** (**Setelan → Tentang ponsel**, ketuk
+   **Nomor versi** 7 kali), lalu nyalakan **USB debugging**.
+2. Jalankan server dengan `./start.sh --usb` (Windows: `start.bat --usb`).
+3. Colok HP, lalu ketuk **Izinkan** pada dialog USB debugging.
+4. Di Chrome HP, buka `https://localhost:8443`, lewati peringatan sertifikat, lalu login.
+
+Perlu program `adb`: terpasang bersama Android Studio, atau `sudo apt install adb` di Linux, atau
+[SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) di Windows.
+Tambahkan `--host 127.0.0.1` kalau server hanya boleh diakses lewat kabel.
+
+USB debugging memberi komputer akses luas ke HP. Matikan lagi kalau tidak dipakai, dan jangan
+pilih "Selalu izinkan" di komputer yang bukan milik Anda. iPhone tidak didukung.
+
 ## Kontrol
 
 Semua opsi ada di ikon **☰**. Ikonnya bisa digeser kalau menutupi sesuatu.
 
-### Di HP
+### Di HP (mode Remote Desktop)
+
+Kontrol di mode monitor tambahan dijelaskan di [bagiannya](#hp-sebagai-monitor-tambahan).
 
 | Gerakan | Hasil |
 |---|---|
@@ -146,7 +193,7 @@ Mouse dan keyboard dipakai seperti biasa.
 | Ctrl, Alt, Shift, Super | Ditahan sampai tombol berikutnya ditekan |
 | Esc, Tab, Enter, Del, panah | Tombol yang tidak ada di keyboard HP |
 | Reset zoom | Kembali ke ukuran semula |
-| Layar penuh | Di Chrome/Edge desktop, Alt+Tab dan sejenisnya ikut terkirim |
+| Layar penuh | Memenuhi layar; di Chrome/Edge desktop, Alt+Tab dan sejenisnya ikut terkirim |
 | Putus | Mengakhiri sambungan |
 
 ## Opsi server
@@ -155,8 +202,10 @@ Mouse dan keyboard dipakai seperti biasa.
 |---|---|---|
 | `--port 9000` | 8443 | Ganti port |
 | `--monitor 2` | 1 | Pilih monitor (0 = semua) |
-| `--fps 30` | 20 | Batas frame per detik (1–60) |
+| `--fps 20` | 30 | Batas frame per detik (1–60) |
+| `--virtual-height 600` | 720 | Tinggi monitor tambahan; makin kecil, tulisan di HP makin besar |
 | `--host 100.x.x.x` | 0.0.0.0 | Hanya dengarkan di satu alamat, misalnya Tailscale saja |
+| `--usb` | mati | Sambungan lewat kabel untuk HP Android (lihat di atas) |
 | `--no-tls` | mati | HTTP biasa; password dan ketikan bisa disadap |
 
 Password berganti setiap kali server dijalankan. Untuk password tetap (minimal 8 karakter):
@@ -179,7 +228,10 @@ RD_PASSWORD='password-sendiri' ./start.sh
 | Tetap tidak terbuka, firewall Linux aktif | `sudo ufw allow from 192.168.0.0/16 to any port 8443 proto tcp` |
 | Tampilan atau kontrol masih versi lama | Muat ulang halaman (menu ⋮ → ↻ di Chrome HP). |
 | Port sudah terpakai | Jalankan dengan `--port` lain. |
-| Gambar lambat | Pilih kualitas **Hemat data**, atau turunkan `--fps`. |
+| Gambar lambat atau tersendat | Pilih kualitas **Hemat data**, pakai WiFi 5 GHz, atau sambungkan lewat **USB tethering** lalu buka alamat IP USB komputer. Di jaringan yang sama, alamat LAN lebih ringan daripada Tailscale. Di laptop Linux, matikan hemat daya WiFi: `sudo iwconfig wlp2s0 power off`. |
+| Layar penuh tidak bisa | Buka di Google Chrome. |
+| HP tidak terdeteksi lewat kabel | Pastikan server dijalankan dengan `--usb`, USB debugging aktif, dan kabelnya kabel data (bukan hanya pengisi daya). Cek dengan `adb devices`. |
+| Internet laptop memakai kuota HP | Itu efek **USB tethering**. Pakai `--usb` sebagai gantinya, karena tidak mengubah jaringan. |
 
 ## Batasan
 
@@ -192,11 +244,14 @@ RD_PASSWORD='password-sendiri' ./start.sh
 
 Server mengambil gambar layar, lalu hanya mengirim bagian yang berubah sebagai JPEG lewat
 WebSocket. Browser mengirim balik gerakan mouse, sentuhan, dan ketikan, yang diterapkan server
-ke komputer.
+ke komputer. Saat area besar berubah, gambar dikirim dengan kualitas lebih rendah agar gerakan
+lancar, lalu dipertajam setelah layar diam.
 
 | File | Isi |
 |---|---|
 | `server.py` | Server: tangkapan layar, kontrol input, login, sertifikat |
+| `virtual_monitor.py` | Membuat dan menghapus monitor tambahan |
+| `usb_cable.py` | Sambungan lewat kabel USB (`adb reverse`) |
 | `static/index.html` | Halaman pengendali di browser |
 | `requirements.txt` | Dependensi Python |
 | `start.sh`, `start.bat` | Menyiapkan lingkungan dan menjalankan server |

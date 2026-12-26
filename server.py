@@ -3,6 +3,7 @@
 
 import argparse
 import asyncio
+import atexit
 import concurrent.futures
 import datetime
 import hashlib
@@ -13,6 +14,7 @@ import json
 import logging
 import os
 import secrets
+import signal
 import socket
 import ssl
 import struct
@@ -34,6 +36,9 @@ from aiohttp import WSCloseCode, WSMsgType, web
 from PIL import Image, ImageChops
 from pynput import keyboard, mouse
 
+from usb_cable import UsbLink, find_adb
+from virtual_monitor import MonitorError, VirtualMonitor, monitor_size, remove_leftovers
+
 log = logging.getLogger("remotedesktop")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -44,6 +49,12 @@ PRESETS = {"tajam": (85, 1.0), "sedang": (65, 1.0), "hemat": (45, 0.6)}
 MAX_FAILURES = 5
 LOCKOUT_SECONDS = 60
 MAX_FRAMES_IN_FLIGHT = 2
+
+# Saat area besar berubah (jendela diseret, video), kirim lebih ringan agar gerakan lancar,
+# lalu pertajam lagi setelah layar diam.
+MOTION_AREA = 0.15      # bagian layar
+MOTION_QUALITY = 35
+SHARPEN_AFTER = 0.25    # detik
 
 # event.key dari browser -> nama atribut pynput.keyboard.Key
 # CapsLock sengaja tidak ada: huruf yang dikirim browser sudah memperhitungkannya.
@@ -75,11 +86,13 @@ class Capturer:
     Semua method grab/close harus dipanggil dari thread yang sama (syarat mss).
     """
 
-    def __init__(self, monitor_index):
-        self.monitor_index = monitor_index
+    def __init__(self, region):
+        self.region = region  # {left, top, width, height}
         self.quality, self.scale = PRESETS["sedang"]
         self.sct = None
         self.previous = None
+        self.rough = None  # area yang terakhir dikirim dengan kualitas rendah
+        self.changed_at = 0.0
 
     def set_preset(self, name):
         self.quality, self.scale = PRESETS[name]
@@ -89,7 +102,7 @@ class Capturer:
         if self.sct is None:
             self.sct = mss.MSS()
         quality, scale = self.quality, self.scale
-        shot = self.sct.grab(self.sct.monitors[self.monitor_index])
+        shot = self.sct.grab(self.region)
         image = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
         if scale != 1.0:
             size = (round(image.width * scale), round(image.height * scale))
@@ -98,10 +111,21 @@ class Capturer:
         previous = self.previous
         if previous is None or previous.size != image.size:
             box = (0, 0, image.width, image.height)
+            self.rough = None
         else:
             box = ImageChops.difference(previous, image).getbbox()
             if box is None:
-                return None
+                if self.rough is None or time.monotonic() - self.changed_at < SHARPEN_AFTER:
+                    return None
+                box, self.rough = self.rough, None
+            else:
+                self.changed_at = time.monotonic()
+                area = (box[2] - box[0]) * (box[3] - box[1])
+                if area > MOTION_AREA * image.width * image.height and quality > MOTION_QUALITY:
+                    quality = MOTION_QUALITY
+                    old = self.rough or box
+                    self.rough = (min(old[0], box[0]), min(old[1], box[1]),
+                                  max(old[2], box[2]), max(old[3], box[3]))
         self.previous = image
 
         buffer = io.BytesIO()
@@ -268,8 +292,10 @@ def load_page():
 
 
 class Server:
-    def __init__(self, password, monitor_index, fps):
+    def __init__(self, password, monitor_index, fps, virtual_height=720):
         self.password = password
+        self.virtual_height = virtual_height
+        self.session_lock = asyncio.Lock()
         self.monitor_index = monitor_index
         self.fps = fps
         self.failures = {}  # ip -> (jumlah gagal, waktu gagal terakhir)
@@ -299,7 +325,8 @@ class Server:
         if origin and origin.split("://", 1)[-1] != request.host:
             raise web.HTTPForbidden(text="origin ditolak")
 
-        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=64 * 1024)
+        # compress=False: JPEG sudah terkompresi, mengompres lagi hanya menambah jeda
+        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=64 * 1024, compress=False)
         await ws.prepare(request)
 
         try:
@@ -330,19 +357,47 @@ class Server:
             await old.send_json({"error": "Diambil alih oleh perangkat lain."})
             await old.close()
         self.active = ws
-        log.info("Terhubung: %s", request.remote)
-        try:
-            await self.session(ws)
-        finally:
-            log.info("Terputus: %s", request.remote)
+        # Tunggu sesi lama selesai beres-beres sebelum yang baru mengubah pengaturan layar.
+        async with self.session_lock:
+            if ws.closed:
+                return ws
+            log.info("Terhubung: %s (%.160s)", request.remote, request.headers.get("User-Agent", "?"))
+            try:
+                if first.get("mode") == "monitor":
+                    await self.monitor_session(ws, first)
+                else:
+                    with mss.MSS() as sct:
+                        region = dict(sct.monitors[self.monitor_index])
+                    await self.session(ws, region)
+            finally:
+                log.info("Terputus: %s", request.remote)
         return ws
 
-    async def session(self, ws):
+    async def monitor_session(self, ws, hello):
+        """HP menjadi monitor tambahan: buat layarnya, kirim gambarnya, lalu hapus lagi."""
+        loop = asyncio.get_running_loop()
+        virtual = VirtualMonitor()
+        try:
+            try:
+                size = monitor_size(int(hello.get("width", 0)), int(hello.get("height", 0)),
+                                    self.virtual_height)
+                region = await loop.run_in_executor(None, virtual.create, *size,
+                                                    str(hello.get("side")))
+            except (MonitorError, TypeError, ValueError, OverflowError) as error:
+                log.warning("Monitor tambahan gagal: %s", error)
+                await ws.send_json({"error": str(error)})
+                await ws.close()
+                return
+            log.info("Monitor tambahan %(width)sx%(height)s di posisi %(left)s,%(top)s", region)
+            await self.session(ws, region, extra_monitor=True)
+        finally:
+            virtual.remove()
+
+    async def session(self, ws, region, extra_monitor=False):
         loop = asyncio.get_running_loop()
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-        capturer = Capturer(self.monitor_index)
-        with mss.MSS() as sct:
-            injector = InputInjector(dict(sct.monitors[self.monitor_index]))
+        capturer = Capturer(region)
+        injector = InputInjector(region)
         # Browser membalas "ack" tiap frame; ini mencegah antrean menumpuk di WiFi lambat.
         slots = asyncio.Semaphore(MAX_FRAMES_IN_FLIGHT)
         unacked = 0
@@ -373,11 +428,14 @@ class Server:
                 x, y = injector.mouse.position
                 if (x, y) != last:
                     last = (x, y)
-                    await ws.send_json({"cursor": [
-                        min(max((x - monitor["left"]) / (monitor["width"] - 1), 0), 1),
-                        min(max((y - monitor["top"]) / (monitor["height"] - 1), 0), 1),
-                    ]})
-                await asyncio.sleep(0.05)
+                    fx = (x - monitor["left"]) / (monitor["width"] - 1)
+                    fy = (y - monitor["top"]) / (monitor["height"] - 1)
+                    if extra_monitor and not (0 <= fx <= 1 and 0 <= fy <= 1):
+                        position = None  # kursor sedang di layar lain
+                    else:
+                        position = [min(max(fx, 0), 1), min(max(fy, 0), 1)]
+                    await ws.send_json({"cursor": position})
+                await asyncio.sleep(1 / 60)
 
         await ws.send_json({"ok": True})
         streamer = asyncio.create_task(stream())
@@ -488,7 +546,11 @@ def main():
     parser.add_argument("--host", default="0.0.0.0", help="alamat yang didengarkan")
     parser.add_argument("--port", type=int, default=8443)
     parser.add_argument("--monitor", type=int, default=1, help="1 = monitor pertama, 0 = semua")
-    parser.add_argument("--fps", type=int, default=20, help="batas frame per detik (1-60)")
+    parser.add_argument("--fps", type=int, default=30, help="batas frame per detik (1-60)")
+    parser.add_argument("--virtual-height", type=int, default=720,
+                        help="tinggi monitor tambahan; makin kecil, tulisan di HP makin besar")
+    parser.add_argument("--usb", action="store_true",
+                        help="sambungkan HP Android lewat kabel USB (perlu adb & USB debugging)")
     parser.add_argument("--no-tls", action="store_true",
                         help="pakai HTTP biasa (password & ketikan bisa disadap)")
     args = parser.parse_args()
@@ -499,6 +561,14 @@ def main():
     with mss.MSS() as sct:
         if not 0 <= args.monitor < len(sct.monitors):
             sys.exit(f"Monitor {args.monitor} tidak ada (tersedia 0-{len(sct.monitors) - 1}).")
+
+    adb = find_adb() if args.usb else None
+    if args.usb:
+        if not adb:
+            sys.exit("adb tidak ditemukan. Linux: sudo apt install adb. "
+                     "Windows: pasang Android SDK Platform-Tools.")
+        if args.host not in ("0.0.0.0", "127.0.0.1"):
+            sys.exit("--usb tidak bisa digabung dengan --host selain 127.0.0.1.")
 
     password = os.environ.get("RD_PASSWORD")
     if password and len(password) < 8:
@@ -521,11 +591,31 @@ def main():
     print(f"  Password: {password}")
     if fingerprint:
         print(f"  Sidik jari sertifikat (SHA-256): {fingerprint.hex(':').upper()}")
+    usb_url = f"{scheme}://localhost:{args.port}"
+    if adb:
+        print(f"\n  Lewat kabel USB: colok HP, lalu buka di HP {usb_url}")
     print("  Tekan Ctrl+C untuk berhenti.\n", flush=True)
 
-    server = Server(password, args.monitor, min(max(args.fps, 1), 60))
+    server = Server(password, args.monitor, min(max(args.fps, 1), 60),
+                    min(max(args.virtual_height, 480), 2160))
+    # monitor tambahan tidak boleh tertinggal kalau server mati atau terminalnya ditutup
+    remove_leftovers()
+    atexit.register(remove_leftovers)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, signal.default_int_handler)
+    app = server.build_app()
+    if adb:
+        link = UsbLink(adb, args.port, usb_url)
+
+        async def usb_context(_app):
+            task = asyncio.create_task(link.watch())
+            yield
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+        app.cleanup_ctx.append(usb_context)
     try:
-        web.run_app(server.build_app(), host=args.host, port=args.port,
+        web.run_app(app, host=args.host, port=args.port,
                     ssl_context=context, print=None, access_log=None)
     except OSError as error:
         sys.exit(f"Tidak bisa membuka port {args.port}: {error}. Coba --port lain.")

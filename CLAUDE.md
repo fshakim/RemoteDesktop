@@ -7,6 +7,8 @@ Target: Linux X11 dan Windows, diakses lewat LAN atau Tailscale. Dokumentasi pen
 ## Struktur
 
 - `server.py`: seluruh backend (`Capturer`, `InputInjector`, `Server`)
+- `virtual_monitor.py`: monitor tambahan (xrandr di Linux)
+- `usb_cable.py`: sambungan kabel USB (`--usb`, `adb reverse`)
 - `static/index.html`: seluruh frontend (HTML, CSS, JS dalam satu file, tanpa build step)
 - `start.sh`, `start.bat`: membuat venv di luar folder proyek lalu menjalankan server
 
@@ -15,6 +17,7 @@ Target: Linux X11 dan Windows, diakses lewat LAN atau Tailscale. Dokumentasi pen
 ```bash
 ./start.sh                                  # password acak, port 8443
 RD_PASSWORD='minimal8karakter' ./start.sh
+./start.sh --usb                            # tambah sambungan kabel untuk HP Android
 ```
 
 - Perubahan `server.py` perlu restart server.
@@ -40,5 +43,13 @@ Belum ada file uji di repo.
   setelah geseran tidak memunculkan `click`.
 - Layar sentuh bersifat relatif (touchpad): sentuhan tidak boleh memindahkan kursor.
   Mouse di desktop bersifat absolut.
+- `Capturer` menurunkan kualitas saat area besar berubah, lalu mengirim ulang area itu setelah
+  diam (`MOTION_*`, `SHARPEN_AFTER`).
 - Tangkapan layar tidak memuat kursor; posisinya dikirim terpisah oleh `track_cursor`.
+- Mode monitor tambahan mengubah susunan layar asli. Di Xvfb pakai `VirtualMonitor` tiruan;
+  uji nyata hanya dengan persetujuan pengguna dan pemulihan otomatis.
+- Plank menyimpan posisi layar lama setelah susunan monitor berubah; `refresh_dock` memaksanya
+  menghitung ulang (mengubah sebentar kunci gsettings `monitor`).
+- Di mode monitor, sentuhan bersifat absolut (layar sentuh), bukan touchpad.
+- Sesi dijalankan bergiliran (`session_lock`) agar monitor lama dihapus sebelum yang baru dibuat.
 - Versi Windows belum pernah diuji.
